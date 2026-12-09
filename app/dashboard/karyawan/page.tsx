@@ -6,13 +6,14 @@ import {
   CalendarClock,
   History,
   Clock,
-  UserCheck,
-  RefreshCw,
   CheckCircle2,
   Hourglass,
+  Briefcase,
+  ArrowRight,
 } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
-import { LogoutButton } from '@/components/shared/logout-button'
+import { TopNav } from '@/components/shared/top-nav'
+import { ShiftCalendar } from '@/components/shared/shift-calendar'
 
 type ShiftCode = 'A' | 'B' | 'C'
 
@@ -24,12 +25,10 @@ interface Profile {
   email: string
   department: string
   position: string
-  role: string
 }
 
 interface ShiftSchedule {
   id: string
-  employee_id: string
   work_date: string
   shift_code: ShiftCode
 }
@@ -52,10 +51,25 @@ interface OvertimeRecord {
   status: 'tercatat' | 'terverifikasi'
 }
 
-const SHIFT_INFO: Record<ShiftCode, { label: string; time: string; badge: string }> = {
-  A: { label: 'Shift A (Pagi)', time: '07:00 - 15:00', badge: 'bg-sky-100 text-sky-700 border-sky-200' },
-  B: { label: 'Shift B (Siang)', time: '15:00 - 23:00', badge: 'bg-amber-100 text-amber-700 border-amber-200' },
-  C: { label: 'Shift C (Malam)', time: '23:00 - 07:00', badge: 'bg-indigo-100 text-indigo-700 border-indigo-200' },
+const SHIFT_INFO: Record<ShiftCode, { label: string; time: string; badge: string; dot: string }> = {
+  A: {
+    label: 'Shift A (Pagi)',
+    time: '07:00 - 15:00',
+    badge: 'bg-sky-50 text-sky-700 border-sky-200',
+    dot: 'bg-sky-400',
+  },
+  B: {
+    label: 'Shift B (Siang)',
+    time: '15:00 - 23:00',
+    badge: 'bg-amber-50 text-amber-700 border-amber-200',
+    dot: 'bg-amber-400',
+  },
+  C: {
+    label: 'Shift C (Malam)',
+    time: '23:00 - 07:00',
+    badge: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+    dot: 'bg-indigo-400',
+  },
 }
 
 export default function KaryawanDashboardPage() {
@@ -67,6 +81,8 @@ export default function KaryawanDashboardPage() {
   const [rotations, setRotations] = useState<RotationHistory[]>([])
   const [overtimes, setOvertimes] = useState<OvertimeRecord[]>([])
   const [todayStr, setTodayStr] = useState('')
+  const [selectedCalDate, setSelectedCalDate] = useState('')
+  const [shiftFilter, setShiftFilter] = useState<'ALL' | ShiftCode>('ALL')
   const [loading, setLoading] = useState(true)
 
   const fetchMyData = useCallback(async () => {
@@ -86,8 +102,8 @@ export default function KaryawanDashboardPage() {
         .from('shift_schedules')
         .select('*')
         .eq('employee_id', user.id)
-        .order('work_date', { ascending: false })
-        .limit(60),
+        .order('work_date', { ascending: true })
+        .limit(90),
       supabase
         .from('rotation_histories')
         .select('*, changer:changed_by(full_name)')
@@ -99,7 +115,7 @@ export default function KaryawanDashboardPage() {
         .select('*')
         .eq('employee_id', user.id)
         .order('overtime_date', { ascending: false })
-        .limit(60),
+        .limit(50),
     ])
 
     if (profRes.data) setProfile(profRes.data)
@@ -112,340 +128,400 @@ export default function KaryawanDashboardPage() {
   useEffect(() => {
     const today = new Date().toISOString().split('T')[0]
     setTodayStr(today)
+    setSelectedCalDate(today)
     fetchMyData()
   }, [fetchMyData])
 
-  const todaySchedule = todayStr ? schedules.find((s) => s.work_date === todayStr) : undefined
-  const upcomingSchedules = todayStr ? schedules.filter((s) => s.work_date >= todayStr) : []
-  const totalOvertimeHours = overtimes.reduce((sum, o) => sum + Number(o.duration_hours), 0)
-  const verifiedOvertimeHours = overtimes
+  const todayShift = schedules.find((s) => s.work_date === todayStr)
+  const selectedDayShift = schedules.find((s) => s.work_date === selectedCalDate)
+
+  const totalOtHours = overtimes.reduce((sum, o) => sum + Number(o.duration_hours), 0)
+  const verifiedOtHours = overtimes
     .filter((o) => o.status === 'terverifikasi')
     .reduce((sum, o) => sum + Number(o.duration_hours), 0)
+  const verifiedRatio = totalOtHours > 0 ? Math.round((verifiedOtHours / totalOtHours) * 100) : 0
+
+  const filteredSchedules = schedules.filter((s) => (shiftFilter === 'ALL' ? true : s.shift_code === shiftFilter))
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col md:flex-row">
-      {/* Sidebar Karyawan */}
-      <aside className="w-full md:w-64 bg-[#1E3356] text-white flex flex-col justify-between p-5 shrink-0">
-        <div className="space-y-6">
-          <div>
-            <h1 className="text-xl font-extrabold tracking-tight">
-              <span className="text-[#2DD4BF]">SHIFT</span>WISE
-            </h1>
-            <p className="text-[11px] text-teal-300 font-medium mt-0.5">Portal Karyawan</p>
-          </div>
+    <div className="min-h-screen bg-[#F4F7F5] pb-24 md:pb-10">
+      <TopNav
+        roleLabel="Portal Karyawan"
+        userName={profile?.full_name || 'Karyawan'}
+        userSubLabel={`${profile?.employee_code || ''} • ${profile?.department || ''}`}
+        activeTab={activeTab}
+        onTabChange={(id) => setActiveTab(id as typeof activeTab)}
+        onRefresh={fetchMyData}
+        loading={loading}
+        tabs={[
+          { id: 'overview', label: 'Ringkasan', shortLabel: 'Beranda', icon: LayoutDashboard },
+          { id: 'schedules', label: 'Jadwal Shift', shortLabel: 'Jadwal', icon: CalendarClock },
+          { id: 'rotations', label: 'Riwayat Rotasi', shortLabel: 'Rotasi', icon: History },
+          { id: 'overtimes', label: 'Catatan Lembur', shortLabel: 'Lembur', icon: Clock },
+        ]}
+      />
 
-          <nav className="space-y-1.5">
-            {[
-              { id: 'overview', label: 'Ringkasan Saya', icon: LayoutDashboard },
-              { id: 'schedules', label: 'Jadwal Shift Saya', icon: CalendarClock },
-              { id: 'rotations', label: 'Riwayat Rotasi Shift', icon: History },
-              { id: 'overtimes', label: 'Rekap Lembur Saya', icon: Clock },
-            ].map((item) => {
-              const Icon = item.icon
-              const active = activeTab === item.id
-              return (
-                <button
-                  key={item.id}
-                  onClick={() => setActiveTab(item.id as typeof activeTab)}
-                  className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-[#0D9488] text-white shadow-sm'
-                      : 'text-slate-300 hover:bg-white/10 hover:text-white'
-                  }`}
-                >
-                  <Icon className="h-4 w-4" />
-                  <span>{item.label}</span>
-                </button>
-              )
-            })}
-          </nav>
-        </div>
-
-        <div className="pt-6 border-t border-white/10 space-y-3">
-          <div className="px-2">
-            <p className="text-xs font-semibold text-white truncate">{profile?.full_name || 'Karyawan'}</p>
-            <p className="text-[11px] text-teal-300">
-              {profile?.employee_code} • {profile?.department}
-            </p>
-          </div>
-          <LogoutButton className="w-full bg-white/10 hover:bg-red-500/80 text-white justify-center" />
-        </div>
-      </aside>
-
-      {/* Main Content */}
-      <main className="flex-1 p-6 md:p-8 space-y-6 overflow-y-auto">
-        {/* TAB 1: RINGKASAN SAYA */}
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 space-y-6">
+        {/* TAB 1: RINGKASAN & KALENDER */}
         {activeTab === 'overview' && (
           <div className="space-y-6">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="text-xl font-bold text-slate-800">
-                  Selamat datang, {profile?.full_name || 'Karyawan'}
-                </h2>
-                <p className="text-xs text-slate-500">
-                  {profile?.position} — Departemen {profile?.department} ({profile?.email})
-                </p>
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+              <div className="lg:col-span-7 bg-white rounded-3xl border border-slate-200/70 p-6 sm:p-7 flex flex-col justify-between shadow-[0_2px_12px_-4px_rgba(15,23,42,0.04)]">
+                <div>
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#F4F7F5] text-zinc-600 text-[11px] font-semibold">
+                    <Briefcase className="h-3 w-3 text-[#0D9488]" />
+                    {profile?.position || 'Staf Operasional'} • Divisi {profile?.department || '-'}
+                  </span>
+                  <h1 className="text-2xl sm:text-3xl font-bold text-zinc-900 mt-3 tracking-tight">
+                    Halo, {profile?.full_name || 'Karyawan'}
+                  </h1>
+                  <p className="text-xs text-zinc-500 mt-1">
+                    Pantau jadwal shift aktif, kalender kerja bulanan, serta akumulasi lembur terverifikasi Anda.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 pt-5">
+                  <button
+                    onClick={() => setActiveTab('schedules')}
+                    className="px-4 py-2 rounded-full bg-[#18181B] hover:bg-zinc-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <span>Lihat Semua Jadwal</span>
+                    <ArrowRight className="h-3.5 w-3.5 text-[#2DD4BF]" />
+                  </button>
+                  <button
+                    onClick={() => setActiveTab('rotations')}
+                    className="px-4 py-2 rounded-full bg-[#F4F7F5] hover:bg-slate-200/70 text-zinc-700 text-xs font-semibold cursor-pointer"
+                  >
+                    Cek Riwayat Rotasi ({rotations.length})
+                  </button>
+                </div>
               </div>
-              <button
-                onClick={fetchMyData}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50 cursor-pointer"
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} /> Segarkan
-              </button>
+
+              <div className="lg:col-span-5 bg-[#18181B] text-white rounded-3xl p-6 sm:p-7 flex flex-col justify-between shadow-sm">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-zinc-400">Jadwal Bertugas Hari Ini</span>
+                  <span className="px-2.5 py-1 rounded-full bg-white/10 text-[11px] font-semibold text-[#2DD4BF]">
+                    {todayStr}
+                  </span>
+                </div>
+
+                {todayShift ? (
+                  <div className="my-4">
+                    <p className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
+                      {SHIFT_INFO[todayShift.shift_code].label}
+                    </p>
+                    <p className="text-sm text-[#2DD4BF] font-semibold mt-1">
+                      Jam Kerja: {SHIFT_INFO[todayShift.shift_code].time} WIB
+                    </p>
+                  </div>
+                ) : (
+                  <div className="my-4">
+                    <p className="text-xl font-bold text-zinc-200">Tidak Ada Jadwal Shift</p>
+                    <p className="text-xs text-zinc-400 mt-1">Hari libur atau jadwal belum ditetapkan.</p>
+                  </div>
+                )}
+
+                <div className="pt-3 border-t border-white/10 flex items-center justify-between text-[11px] text-zinc-400">
+                  <span>NIK: {profile?.employee_code || '-'}</span>
+                  <span>Status: Aktif</span>
+                </div>
+              </div>
             </div>
 
+            {/* 3 KPI Cards */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs">
-                <p className="text-xs text-slate-500">Shift Hari Ini ({todayStr || '-'})</p>
-                {todaySchedule ? (
-                  <>
-                    <p className="text-xl font-bold text-slate-800 mt-1">
-                      {SHIFT_INFO[todaySchedule.shift_code].label}
-                    </p>
-                    <p className="text-[11px] text-teal-600 font-medium mt-1">
-                      Jam Kerja: {SHIFT_INFO[todaySchedule.shift_code].time}
-                    </p>
-                  </>
+              <div className="bg-white rounded-3xl border border-slate-200/70 p-5 space-y-3 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.04)]">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-zinc-500">Total Jadwal Tercatat</span>
+                  <span className="h-8 w-8 rounded-full bg-sky-50 text-sky-600 flex items-center justify-center">
+                    <CalendarClock className="h-4 w-4" />
+                  </span>
+                </div>
+                <p className="text-3xl font-extrabold text-zinc-900">{schedules.length} Hari</p>
+                <div className="space-y-1">
+                  <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                    <div className="h-full bg-sky-500 rounded-full" style={{ width: `${Math.min(schedules.length * 5, 100)}%` }} />
+                  </div>
+                  <p className="text-[11px] text-zinc-400">Distribusi Shift A, B, dan C aktif</p>
+                </div>
+              </div>
+
+              <div className="bg-white rounded-3xl border border-slate-200/70 p-5 space-y-3 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.04)]">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-zinc-500">Total Akumulasi Lembur</span>
+                  <span className="h-8 w-8 rounded-full bg-amber-50 text-amber-600 flex items-center justify-center">
+                    <Clock className="h-4 w-4" />
+                  </span>
+                </div>
+                <p className="text-3xl font-extrabold text-zinc-900">{totalOtHours} Jam</p>
+                <div className="space-y-1">
+                  <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                    <div className="h-full bg-amber-400 rounded-full" style={{ width: `${Math.min(totalOtHours * 4, 100)}%` }} />
+                  </div>
+                  <p className="text-[11px] text-zinc-400">{overtimes.length} sesi lembur tercatat</p>
+                </div>
+              </div>
+
+              <div className="bg-white rounded-3xl border border-slate-200/70 p-5 space-y-3 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.04)]">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-zinc-500">Lembur Terverifikasi HRD</span>
+                  <span className="h-8 w-8 rounded-full bg-teal-50 text-[#0D9488] flex items-center justify-center">
+                    <CheckCircle2 className="h-4 w-4" />
+                  </span>
+                </div>
+                <p className="text-3xl font-extrabold text-[#0D9488]">{verifiedOtHours} Jam</p>
+                <div className="space-y-1">
+                  <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                    <div className="h-full bg-[#0D9488] rounded-full transition-all" style={{ width: `${verifiedRatio}%` }} />
+                  </div>
+                  <p className="text-[11px] text-zinc-400">{verifiedRatio}% dari total jam lembur</p>
+                </div>
+              </div>
+            </div>
+
+            {/* Split Panel */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+              <div className="lg:col-span-7 bg-white rounded-3xl border border-slate-200/70 p-6 space-y-4 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.04)]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-base font-bold text-zinc-900">Daftar Jadwal Shift</h3>
+                    <p className="text-xs text-zinc-400">Filter berdasarkan pembagian waktu kerja</p>
+                  </div>
+
+                  <div className="flex items-center gap-1 bg-[#F4F7F5] p-1 rounded-full">
+                    {(['ALL', 'A', 'B', 'C'] as const).map((code) => (
+                      <button
+                        key={code}
+                        onClick={() => setShiftFilter(code)}
+                        className={`px-3 py-1 rounded-full text-[11px] font-semibold transition-all cursor-pointer ${
+                          shiftFilter === code
+                            ? 'bg-[#18181B] text-white'
+                            : 'text-zinc-500 hover:text-zinc-900'
+                        }`}
+                      >
+                        {code === 'ALL' ? 'Semua' : `Shift ${code}`}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {filteredSchedules.length === 0 ? (
+                  <div className="py-10 text-center text-xs text-zinc-400">
+                    Tidak ada jadwal shift pada filter ini.
+                  </div>
                 ) : (
-                  <>
-                    <p className="text-xl font-bold text-slate-400 mt-1">Tidak Ada Shift</p>
-                    <p className="text-[11px] text-slate-400 mt-1">Belum dijadwalkan hari ini</p>
-                  </>
+                  <div className="space-y-2.5">
+                    {filteredSchedules.slice(0, 6).map((item) => (
+                      <div
+                        key={item.id}
+                        onClick={() => setSelectedCalDate(item.work_date)}
+                        className={`p-3.5 rounded-2xl border transition-all flex items-center justify-between gap-3 cursor-pointer ${
+                          selectedCalDate === item.work_date
+                            ? 'border-[#18181B] bg-zinc-50/80'
+                            : 'border-slate-100 hover:border-slate-200 bg-white'
+                        }`}
+                      >
+                        <div className="flex items-center gap-3">
+                          <span className={`h-2.5 w-2.5 rounded-full ${SHIFT_INFO[item.shift_code].dot}`} />
+                          <div>
+                            <p className="text-xs font-bold text-zinc-800">{item.work_date}</p>
+                            <p className="text-[11px] text-zinc-400">{SHIFT_INFO[item.shift_code].time} WIB</p>
+                          </div>
+                        </div>
+                        <span
+                          className={`px-3 py-1 rounded-full border text-[11px] font-semibold ${
+                            SHIFT_INFO[item.shift_code].badge
+                          }`}
+                        >
+                          {SHIFT_INFO[item.shift_code].label}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
                 )}
               </div>
 
-              <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs">
-                <p className="text-xs text-slate-500">Total Jam Lembur</p>
-                <p className="text-2xl font-bold text-slate-800 mt-1">{totalOvertimeHours} Jam</p>
-                <p className="text-[11px] text-emerald-600 mt-1">
-                  {verifiedOvertimeHours} jam telah terverifikasi HRD
-                </p>
-              </div>
-
-              <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs">
-                <p className="text-xs text-slate-500">Identitas Karyawan</p>
-                <p className="text-lg font-bold text-slate-800 mt-1">{profile?.employee_code || '-'}</p>
-                <p className="text-[11px] text-sky-600 mt-1 flex items-center gap-1">
-                  <UserCheck className="h-3 w-3" /> Akun Aktif ({profile?.username})
-                </p>
-              </div>
-            </div>
-
-            {/* Jadwal Aktif & Mendatang */}
-            <div className="bg-white rounded-2xl border border-slate-200/80 p-6 space-y-4">
-              <h3 className="text-sm font-bold text-slate-800">Jadwal Shift Aktif &amp; Mendatang</h3>
-              {upcomingSchedules.length === 0 ? (
-                <p className="text-xs text-slate-400">Belum ada jadwal shift aktif atau mendatang untuk Anda.</p>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead>
-                      <tr className="border-b border-slate-100 text-slate-400">
-                        <th className="pb-2.5 font-medium">Tanggal</th>
-                        <th className="pb-2.5 font-medium">Kode Shift</th>
-                        <th className="pb-2.5 font-medium">Jam Kerja</th>
-                        <th className="pb-2.5 font-medium">Keterangan</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {upcomingSchedules.map((item) => (
-                        <tr key={item.id}>
-                          <td className="py-2.5 font-semibold text-slate-700">{item.work_date}</td>
-                          <td className="py-2.5">
-                            <span
-                              className={`px-2.5 py-0.5 rounded-md border text-[11px] font-semibold ${
-                                SHIFT_INFO[item.shift_code].badge
-                              }`}
-                            >
-                              {SHIFT_INFO[item.shift_code].label}
-                            </span>
-                          </td>
-                          <td className="py-2.5 text-slate-600">{SHIFT_INFO[item.shift_code].time}</td>
-                          <td className="py-2.5">
-                            {item.work_date === todayStr ? (
-                              <span className="px-2 py-0.5 rounded-full bg-teal-100 text-teal-700 text-[11px] font-semibold">
-                                Hari Ini
-                              </span>
-                            ) : (
-                              <span className="text-slate-400">Terjadwal</span>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+              <div className="lg:col-span-5 bg-white rounded-3xl border border-slate-200/70 p-6 space-y-4 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.04)]">
+                <div>
+                  <h3 className="text-base font-bold text-zinc-900">Kalender Kerja Bulanan</h3>
+                  <p className="text-xs text-zinc-400">Klik tanggal untuk mengecek detail shift Anda</p>
                 </div>
-              )}
+
+                <ShiftCalendar
+                  selectedDate={selectedCalDate}
+                  onSelectDate={setSelectedCalDate}
+                  events={schedules.map((s) => ({ date: s.work_date, shift_code: s.shift_code }))}
+                />
+
+                <div className="p-3.5 rounded-2xl bg-[#F4F7F5] flex items-center justify-between">
+                  <div>
+                    <p className="text-[11px] text-zinc-500">Tanggal Terpilih: {selectedCalDate}</p>
+                    <p className="text-xs font-bold text-zinc-900 mt-0.5">
+                      {selectedDayShift
+                        ? `${SHIFT_INFO[selectedDayShift.shift_code].label} (${SHIFT_INFO[selectedDayShift.shift_code].time})`
+                        : 'Tidak ada jadwal shift'}
+                    </p>
+                  </div>
+                  {selectedDayShift && (
+                    <span className="px-2.5 py-1 rounded-full bg-[#18181B] text-white text-[10px] font-bold">
+                      Shift {selectedDayShift.shift_code}
+                    </span>
+                  )}
+                </div>
+              </div>
             </div>
           </div>
         )}
 
-        {/* TAB 2: SEMUA JADWAL SHIFT SAYA */}
+        {/* TAB 2: JADWAL SHIFT LENGKAP */}
         {activeTab === 'schedules' && (
-          <div className="space-y-5">
-            <div>
-              <h2 className="text-xl font-bold text-slate-800">Daftar Jadwal Shift Saya</h2>
-              <p className="text-xs text-slate-500">Seluruh jadwal pembagian Shift A, B, dan C yang ditetapkan untuk Anda</p>
+          <div className="bg-white rounded-3xl border border-slate-200/70 p-6 space-y-4 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.04)]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-lg font-bold text-zinc-900">Seluruh Jadwal Shift Kerja</h2>
+                <p className="text-xs text-zinc-400">Daftar pembagian waktu kerja yang telah dijadwalkan</p>
+              </div>
+              <div className="flex items-center gap-1 bg-[#F4F7F5] p-1 rounded-full">
+                {(['ALL', 'A', 'B', 'C'] as const).map((code) => (
+                  <button
+                    key={code}
+                    onClick={() => setShiftFilter(code)}
+                    className={`px-3 py-1 rounded-full text-[11px] font-semibold cursor-pointer ${
+                      shiftFilter === code ? 'bg-[#18181B] text-white' : 'text-zinc-500'
+                    }`}
+                  >
+                    {code === 'ALL' ? 'Semua' : `Shift ${code}`}
+                  </button>
+                ))}
+              </div>
             </div>
 
-            <div className="bg-white rounded-2xl border border-slate-200/80 p-5 overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-slate-100 text-slate-400">
-                    <th className="pb-3 font-medium">Tanggal Kerja</th>
-                    <th className="pb-3 font-medium">Shift</th>
-                    <th className="pb-3 font-medium">Jam Operasional</th>
-                    <th className="pb-3 font-medium">Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {schedules.length === 0 ? (
-                    <tr>
-                      <td colSpan={4} className="py-6 text-center text-slate-400">
-                        Belum ada data jadwal shift.
-                      </td>
-                    </tr>
-                  ) : (
-                    schedules.map((s) => (
-                      <tr key={s.id}>
-                        <td className="py-3 font-semibold text-slate-700">{s.work_date}</td>
-                        <td className="py-3">
-                          <span
-                            className={`px-2.5 py-1 rounded-md border text-[11px] font-semibold ${
-                              SHIFT_INFO[s.shift_code].badge
-                            }`}
-                          >
-                            {SHIFT_INFO[s.shift_code].label}
-                          </span>
-                        </td>
-                        <td className="py-3 text-slate-600">{SHIFT_INFO[s.shift_code].time}</td>
-                        <td className="py-3">
-                          {todayStr && s.work_date < todayStr ? (
-                            <span className="text-slate-400">Selesai</span>
-                          ) : s.work_date === todayStr ? (
-                            <span className="px-2 py-0.5 rounded-full bg-teal-100 text-teal-700 font-semibold text-[11px]">
-                              Berlangsung Hari Ini
-                            </span>
-                          ) : (
-                            <span className="px-2 py-0.5 rounded-full bg-sky-100 text-sky-700 font-semibold text-[11px]">
-                              Mendatang
-                            </span>
-                          )}
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
+            {filteredSchedules.length === 0 ? (
+              <p className="text-xs text-zinc-400 py-6 text-center">Belum ada jadwal shift yang tercatat.</p>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {filteredSchedules.map((s) => (
+                  <div key={s.id} className="p-4 rounded-2xl border border-slate-100 bg-[#F4F7F5]/40 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-zinc-800">{s.work_date}</span>
+                      <span
+                        className={`px-2.5 py-0.5 rounded-full border text-[11px] font-semibold ${
+                          SHIFT_INFO[s.shift_code].badge
+                        }`}
+                      >
+                        {SHIFT_INFO[s.shift_code].label}
+                      </span>
+                    </div>
+                    <p className="text-xs text-zinc-500">Jam Operasional: {SHIFT_INFO[s.shift_code].time} WIB</p>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
         {/* TAB 3: RIWAYAT ROTASI SHIFT */}
         {activeTab === 'rotations' && (
-          <div className="space-y-5">
+          <div className="bg-white rounded-3xl border border-slate-200/70 p-6 space-y-4 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.04)]">
             <div>
-              <h2 className="text-xl font-bold text-slate-800">Riwayat Rotasi Shift Saya</h2>
-              <p className="text-xs text-slate-500">Catatan perubahan jadwal shift yang dilakukan oleh Kepala Bagian atau HRD</p>
+              <h2 className="text-lg font-bold text-zinc-900">Riwayat Perubahan &amp; Rotasi Shift</h2>
+              <p className="text-xs text-zinc-400">Catatan transparansi penyesuaian jadwal beserta alasan perubahannya</p>
             </div>
 
-            <div className="bg-white rounded-2xl border border-slate-200/80 p-5 overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-slate-100 text-slate-400">
-                    <th className="pb-3 font-medium">Tanggal Kerja</th>
-                    <th className="pb-3 font-medium">Perubahan Shift</th>
-                    <th className="pb-3 font-medium">Alasan Perubahan</th>
-                    <th className="pb-3 font-medium">Diatur Oleh</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {rotations.length === 0 ? (
-                    <tr>
-                      <td colSpan={4} className="py-6 text-center text-slate-400">
-                        Belum ada riwayat rotasi jadwal untuk akun Anda.
-                      </td>
+            {rotations.length === 0 ? (
+              <p className="text-xs text-zinc-400 py-6 text-center">Belum ada riwayat perubahan jadwal shift.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-100 text-zinc-400">
+                      <th className="pb-3 font-medium">Tanggal Kerja</th>
+                      <th className="pb-3 font-medium">Perubahan Shift</th>
+                      <th className="pb-3 font-medium">Alasan Perubahan</th>
+                      <th className="pb-3 font-medium">Diperbarui Oleh</th>
                     </tr>
-                  ) : (
-                    rotations.map((rot) => (
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {rotations.map((rot) => (
                       <tr key={rot.id}>
-                        <td className="py-3 font-semibold text-slate-700">{rot.work_date}</td>
-                        <td className="py-3">
-                          <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-600 font-semibold">
-                            {rot.previous_shift ? `Shift ${rot.previous_shift}` : 'Penjadwalan Awal'}
+                        <td className="py-3.5 font-semibold text-zinc-800">{rot.work_date}</td>
+                        <td className="py-3.5">
+                          <span className="px-2.5 py-1 rounded-full bg-slate-100 text-zinc-600 font-semibold">
+                            {rot.previous_shift ? `Shift ${rot.previous_shift}` : 'Jadwal Baru'}
                           </span>
-                          <span className="mx-1.5 text-slate-400">→</span>
-                          <span className="px-2 py-0.5 rounded bg-teal-100 text-teal-700 font-semibold">
+                          <span className="mx-1.5 text-zinc-400">→</span>
+                          <span className="px-2.5 py-1 rounded-full bg-teal-50 text-teal-700 font-semibold">
                             Shift {rot.new_shift}
                           </span>
                         </td>
-                        <td className="py-3 text-slate-600 max-w-xs">
+                        <td className="py-3.5 text-zinc-600 max-w-xs">
                           {rot.reason ? (
                             rot.reason
                           ) : (
-                            <span className="text-slate-400 italic">
+                            <span className="text-zinc-400 italic">
                               {rot.previous_shift ? 'Tidak ada keterangan' : 'Penjadwalan awal'}
                             </span>
                           )}
                         </td>
-                        <td className="py-3 text-slate-600">{rot.changer?.full_name || 'Admin / Kabag'}</td>
+                        <td className="py-3.5 text-zinc-500">{rot.changer?.full_name || 'Sistem'}</td>
                       </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         )}
 
-        {/* TAB 4: REKAP LEMBUR SAYA */}
+        {/* TAB 4: CATATAN LEMBUR */}
         {activeTab === 'overtimes' && (
-          <div className="space-y-5">
-            <div>
-              <h2 className="text-xl font-bold text-slate-800">Rekap Jam Lembur Saya</h2>
-              <p className="text-xs text-slate-500">Riwayat jam lembur yang telah dicatat dan status verifikasinya oleh HRD</p>
+          <div className="bg-white rounded-3xl border border-slate-200/70 p-6 space-y-4 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.04)]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-lg font-bold text-zinc-900">Rekapitulasi Jam Lembur Pribadi</h2>
+                <p className="text-xs text-zinc-400">Status verifikasi HRD atas pelaksanaan lembur Anda</p>
+              </div>
+              <span className="px-3.5 py-1.5 rounded-full bg-teal-50 text-teal-700 text-xs font-bold">
+                Terverifikasi: {verifiedOtHours} / {totalOtHours} Jam
+              </span>
             </div>
 
-            <div className="bg-white rounded-2xl border border-slate-200/80 p-5 overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-slate-100 text-slate-400">
-                    <th className="pb-3 font-medium">Tanggal Lembur</th>
-                    <th className="pb-3 font-medium">Durasi</th>
-                    <th className="pb-3 font-medium">Keterangan Tugas</th>
-                    <th className="pb-3 font-medium">Status Verifikasi</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {overtimes.length === 0 ? (
-                    <tr>
-                      <td colSpan={4} className="py-6 text-center text-slate-400">
-                        Belum ada catatan lembur untuk akun Anda.
-                      </td>
+            {overtimes.length === 0 ? (
+              <p className="text-xs text-zinc-400 py-6 text-center">Belum ada catatan lembur yang terdaftar.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-100 text-zinc-400">
+                      <th className="pb-3 font-medium">Tanggal</th>
+                      <th className="pb-3 font-medium">Durasi</th>
+                      <th className="pb-3 font-medium">Keterangan Tugas</th>
+                      <th className="pb-3 font-medium">Status Verifikasi</th>
                     </tr>
-                  ) : (
-                    overtimes.map((ot) => (
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {overtimes.map((ot) => (
                       <tr key={ot.id}>
-                        <td className="py-3 font-semibold text-slate-700">{ot.overtime_date}</td>
-                        <td className="py-3 font-bold text-slate-800">{ot.duration_hours} Jam</td>
-                        <td className="py-3 text-slate-600">{ot.reason}</td>
-                        <td className="py-3">
+                        <td className="py-3.5 font-semibold text-zinc-800">{ot.overtime_date}</td>
+                        <td className="py-3.5 font-bold text-zinc-700">{ot.duration_hours} Jam</td>
+                        <td className="py-3.5 text-zinc-600">{ot.reason}</td>
+                        <td className="py-3.5">
                           {ot.status === 'terverifikasi' ? (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-700 text-[11px] font-semibold">
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 font-semibold">
                               <CheckCircle2 className="h-3.5 w-3.5" /> Terverifikasi HRD
                             </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-100 text-amber-700 text-[11px] font-semibold">
-                              <Hourglass className="h-3.5 w-3.5" /> Menunggu Verifikasi HRD
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 text-amber-700 font-semibold">
+                              <Hourglass className="h-3.5 w-3.5" /> Menunggu Verifikasi
                             </span>
                           )}
                         </td>
                       </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         )}
       </main>
