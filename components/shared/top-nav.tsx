@@ -46,8 +46,12 @@ export function TopNav({
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 sm:h-20 flex items-center justify-between gap-3">
           {/* Brand Logo */}
           <div className="flex items-center gap-2.5 shrink-0">
-            <div className="h-9 w-9 rounded-2xl bg-[#18181B] flex items-center justify-center shadow-xs">
-              <span className="text-[#2DD4BF] font-black text-sm tracking-tighter">SW</span>
+            <div className="h-9 w-9 rounded-xl overflow-hidden shadow-xs shrink-0 bg-[#778B69]">
+              <img
+                src="/logo.png"
+                alt="Logo SHIFTWISE"
+                className="h-full w-full object-cover scale-[1.08]"
+              />
             </div>
             <div>
               <div className="flex items-center gap-2">
