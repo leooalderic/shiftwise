@@ -1,178 +1,168 @@
 'use client'
 
 import { useState } from 'react'
-import { Eye, EyeOff, Monitor, Trophy, Check, Sparkles } from 'lucide-react'
+import { useRouter } from 'next/navigation'
+import {
+  Mail,
+  Lock,
+  Eye,
+  EyeOff,
+  ArrowRight,
+  ShieldCheck,
+  Clock,
+  CalendarCheck,
+  AlertCircle,
+  Loader2,
+} from 'lucide-react'
+// Sesuaikan import client Supabase Anda jika berbeda:
 import { createClient } from '@/lib/supabase/client'
 
 export default function LoginPage() {
-  const [username, setUsername] = useState('')
+  const router = useRouter()
+  const supabase = createClient()
+
+  const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
-  const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
+  const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
-  async function handleLogin(e: React.FormEvent) {
+  const handleLogin = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
-    setError(null)
-
-    if (!username.trim() || !password.trim()) {
-      setError('Username dan password wajib diisi.')
-      return
-    }
-
     setLoading(true)
-    const supabase = createClient()
+    setErrorMsg(null)
 
     try {
-      let emailToLogin = username.trim()
-
-      // Jika input berupa username, ambil email lewat fungsi RPC
-      if (!emailToLogin.includes('@')) {
-        const { data: resolvedEmail, error: rpcError } = await supabase.rpc(
-          'get_email_by_username',
-          { p_username: emailToLogin }
-        )
-
-        if (rpcError) {
-          setError(`Gagal memeriksa username: ${rpcError.message}`)
-          setLoading(false)
-          return
-        }
-
-        if (!resolvedEmail) {
-          setError('Username tidak ditemukan.')
-          setLoading(false)
-          return
-        }
-        emailToLogin = resolvedEmail
-      }
-
-      // Login ke Supabase Auth
-      const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
-        email: emailToLogin,
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email,
         password,
       })
 
-      if (authError || !authData.user) {
-        setError('Username atau password salah.')
+      if (error) {
+        setErrorMsg('Email atau kata sandi tidak sesuai. Silakan periksa kembali.')
         setLoading(false)
         return
       }
 
-      // Ambil role pengguna dari tabel profiles
-      const { data: profile, error: profileError } = await supabase
-        .from('profiles')
-        .select('role')
-        .eq('id', authData.user.id)
-        .single()
+      if (data.user) {
+        // Cek role user di tabel profiles / users (sesuaikan nama tabel Anda)
+        const { data: profile } = await supabase
+          .from('profiles')
+          .select('role')
+          .eq('id', data.user.id)
+          .single()
 
-      if (profileError || !profile) {
-        setError('Profil pengguna belum terdaftar di database.')
-        setLoading(false)
-        return
-      }
-
-      // Navigasi penuh agar cookie sesi langsung terbaca middleware
-      if (profile.role === 'admin_hrd') {
-        window.location.href = '/dashboard/admin'
-      } else if (profile.role === 'kepala_bagian') {
-        window.location.href = '/dashboard/kabag'
-      } else {
-        window.location.href = '/dashboard/karyawan'
+        const role = profile?.role?.toLowerCase()
+        if (role === 'admin' || role === 'hrd') {
+          router.push('/dashboard/admin')
+        } else if (role === 'kabag') {
+          router.push('/dashboard/kabag')
+        } else {
+          router.push('/dashboard/karyawan')
+        }
+        router.refresh()
       }
     } catch {
-      setError('Terjadi kesalahan koneksi ke server.')
+      setErrorMsg('Terjadi gangguan koneksi. Silakan coba beberapa saat lagi.')
       setLoading(false)
     }
   }
 
   return (
-    <div className="min-h-screen bg-[#1E3356] flex items-center justify-center p-6">
-      <div className="max-w-5xl w-full grid grid-cols-1 lg:grid-cols-2 gap-12 items-center">
-        {/* Panel Kiri: Informasi Sistem */}
-        <div className="text-white space-y-6">
-          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#134E4A]/80 border border-teal-500/30 text-teal-300 text-xs font-semibold tracking-wide">
-            <Sparkles className="h-3.5 w-3.5" />
-            INTEGRATED WORKFORCE MANAGEMENT
-          </div>
-
-          <h1 className="text-4xl sm:text-5xl font-bold leading-tight">
-            Smart Shift &amp; Overtime Management System
-          </h1>
-
-          <p className="text-slate-300 text-sm sm:text-base leading-relaxed max-w-md">
-            Satu platform terpadu untuk pengaturan rotasi jadwal kerja dan monitoring jam lembur karyawan.
-          </p>
-
-          <div className="bg-white/5 border border-white/10 rounded-2xl p-6 flex flex-wrap items-center justify-between gap-4 max-w-md">
-            <div className="flex flex-col items-center gap-2">
-              <div className="h-12 w-12 rounded-xl bg-sky-500/20 border border-sky-400/30 flex items-center justify-center text-sky-300">
-                <Monitor className="h-6 w-6" />
+    <main className="min-h-screen bg-[#F4F7F5] flex items-center justify-center p-4 sm:p-6">
+      <div className="w-full max-w-4xl grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+        {/* KARTU UTAMA: FORM LOGIN (7 Kolom) */}
+        <section className="lg:col-span-7 bg-white rounded-3xl border border-slate-200/80 shadow-[0_8px_30px_-12px_rgba(0,0,0,0.06)] p-6 sm:p-9 flex flex-col justify-between">
+          <div>
+            {/* Brand Header */}
+            <div className="flex items-center justify-between gap-3 mb-8">
+              <div className="flex items-center gap-3">
+                <div className="h-11 w-11 rounded-2xl overflow-hidden shadow-xs shrink-0 bg-[#778B69]">
+                  <img
+                    src="/logo.png"
+                    alt="Logo SHIFTWISE"
+                    className="h-full w-full object-cover scale-[1.08]"
+                  />
+                </div>
+                <div>
+                  <span className="text-lg font-extrabold tracking-tight text-zinc-900">
+                    SHIFT<span className="text-[#0D9488]">WISE</span>
+                  </span>
+                  <p className="text-[11px] text-zinc-400 font-medium">
+                    Manajemen Shift &amp; Lembur
+                  </p>
+                </div>
               </div>
-              <span className="text-xs text-slate-300">Shift Management</span>
+
+              <span className="px-3 py-1 rounded-full bg-teal-50 border border-teal-200/80 text-[11px] font-semibold text-[#0D9488]">
+                Portal Masuk
+              </span>
             </div>
 
-            <div className="flex flex-col items-center gap-2">
-              <div className="h-14 w-14 rounded-full bg-amber-500/20 border border-amber-400/40 flex items-center justify-center text-amber-300">
-                <Trophy className="h-7 w-7" />
-              </div>
-              <span className="text-xs font-semibold text-amber-300">Kinerja Tim</span>
+            {/* Judul Sambutan */}
+            <div className="mb-6">
+              <h1 className="text-2xl sm:text-[26px] font-extrabold tracking-tight text-zinc-900">
+                Selamat Datang Kembali
+              </h1>
+              <p className="text-sm text-zinc-500 mt-1">
+                Masuk menggunakan akun terdaftar untuk mengakses jadwal shift dan rekap lembur.
+              </p>
             </div>
 
-            <div className="space-y-2 text-xs">
-              <div className="px-3 py-1.5 rounded-lg bg-teal-600/40 border border-teal-400/30 text-teal-100 flex items-center gap-1.5">
-                <Check className="h-3.5 w-3.5" /> Jadwal Shift A, B, C
-              </div>
-              <div className="px-3 py-1.5 rounded-lg bg-teal-600/40 border border-teal-400/30 text-teal-100 flex items-center gap-1.5">
-                <Check className="h-3.5 w-3.5" /> Rekap Lembur Otomatis
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Panel Kanan: Card Form Login */}
-        <div className="flex flex-col items-center">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md p-8 sm:p-10 space-y-6">
-            <div className="text-center space-y-1">
-              <h2 className="text-2xl font-extrabold tracking-tight">
-                <span className="text-[#0D9488]">SHIFT</span>
-                <span className="text-slate-800">WISE</span>
-              </h2>
-              <p className="text-xs text-slate-400">HR &amp; Workforce Portal</p>
-            </div>
-
-            {error && (
-              <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-600 text-center">
-                {error}
+            {/* Notifikasi Error */}
+            {errorMsg && (
+              <div className="mb-5 flex items-start gap-2.5 rounded-2xl bg-rose-50 border border-rose-200/80 px-4 py-3 text-xs font-medium text-rose-700">
+                <AlertCircle className="h-4 w-4 shrink-0 text-rose-600 mt-0.5" />
+                <span>{errorMsg}</span>
               </div>
             )}
 
+            {/* Form Autentikasi */}
             <form onSubmit={handleLogin} className="space-y-4">
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium text-slate-600">Username</label>
-                <input
-                  type="text"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  placeholder="Masukkan username"
-                  className="w-full px-4 py-2.5 rounded-lg border border-slate-200 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
-                />
+              <div>
+                <label
+                  htmlFor="email"
+                  className="block text-xs font-semibold text-zinc-700 mb-1.5"
+                >
+                  Alamat Email
+                </label>
+                <div className="relative">
+                  <Mail className="h-4 w-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    id="email"
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="nama@gmail.com"
+                    className="w-full pl-10 pr-4 py-3 rounded-2xl bg-[#F4F7F5]/60 border border-slate-200/90 text-sm text-zinc-900 placeholder:text-zinc-400 focus:bg-white focus:outline-none focus:border-[#0D9488] focus:ring-4 focus:ring-teal-500/10 transition-all"
+                  />
+                </div>
               </div>
 
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium text-slate-600">Password</label>
+              <div>
+                <label
+                  htmlFor="password"
+                  className="block text-xs font-semibold text-zinc-700 mb-1.5"
+                >
+                  Kata Sandi
+                </label>
                 <div className="relative">
+                  <Lock className="h-4 w-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
+                    id="password"
                     type={showPassword ? 'text' : 'password'}
+                    required
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Masukkan password"
-                    className="w-full px-4 py-2.5 rounded-lg border border-slate-200 text-sm text-slate-800 pr-10 focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
+                    placeholder="Masukkan kata sandi"
+                    className="w-full pl-10 pr-11 py-3 rounded-2xl bg-[#F4F7F5]/60 border border-slate-200/90 text-sm text-zinc-900 placeholder:text-zinc-400 focus:bg-white focus:outline-none focus:border-[#0D9488] focus:ring-4 focus:ring-teal-500/10 transition-all"
                   />
                   <button
                     type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Lihat kata sandi'}
+                    className="absolute right-3.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700 transition-colors cursor-pointer"
                   >
                     {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
@@ -182,18 +172,79 @@ export default function LoginPage() {
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full py-2.5 rounded-lg bg-[#0D9488] hover:bg-[#0F766E] disabled:opacity-60 text-white font-semibold text-sm transition-colors cursor-pointer shadow-sm"
+                className="w-full mt-2 inline-flex items-center justify-center gap-2 rounded-2xl bg-[#18181B] hover:bg-zinc-800 disabled:opacity-60 text-white text-sm font-semibold py-3.5 px-5 shadow-xs transition-all cursor-pointer"
               >
-                {loading ? 'Memproses...' : 'Login'}
+                {loading ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin text-[#2DD4BF]" />
+                    <span>Memverifikasi Akun...</span>
+                  </>
+                ) : (
+                  <>
+                    <span>Masuk ke Dashboard</span>
+                    <ArrowRight className="h-4 w-4 text-[#2DD4BF]" />
+                  </>
+                )}
               </button>
             </form>
           </div>
 
-          <p className="text-[11px] text-slate-400 mt-4">
-            © 2026 SHIFTWISE. All rights reserved.
+          <p className="text-[11px] text-zinc-400 mt-8 pt-4 border-t border-slate-100">
+            Kendala akses akun? Hubungi Admin / HRD untuk pengaturan ulang kredensial.
           </p>
-        </div>
+        </section>
+
+        {/* KOLOM KANAN: BENTO INFO CARDS (5 Kolom) */}
+        <aside className="lg:col-span-5 flex flex-col gap-5">
+          {/* Kartu Gelap Charcoal (Serasi dengan kartu ringkasan dashboard) */}
+          <div className="bg-[#18181B] text-white rounded-3xl p-6 sm:p-7 flex-1 flex flex-col justify-between shadow-sm">
+            <div>
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 text-[#2DD4BF] text-[11px] font-semibold">
+                <ShieldCheck className="h-3.5 w-3.5" />
+                Sistem Terpadu
+              </span>
+              <h2 className="text-xl font-bold tracking-tight mt-4 leading-snug">
+                Atur Shift. Maksimalkan Waktumu.
+              </h2>
+              <p className="text-xs text-zinc-400 mt-2 leading-relaxed">
+                Pantau jadwal kerja harian, riwayat rotasi shift, dan verifikasi jam lembur secara real-time dalam satu platform.
+              </p>
+            </div>
+
+            <div className="mt-6 pt-5 border-t border-white/10 grid grid-cols-2 gap-3">
+              <div className="rounded-2xl bg-white/5 p-3.5">
+                <CalendarCheck className="h-4 w-4 text-[#2DD4BF] mb-1.5" />
+                <p className="text-xs font-semibold text-white">Jadwal &amp; Rotasi</p>
+                <p className="text-[11px] text-zinc-400 mt-0.5">Sinkron lintas divisi</p>
+              </div>
+              <div className="rounded-2xl bg-white/5 p-3.5">
+                <Clock className="h-4 w-4 text-[#2DD4BF] mb-1.5" />
+                <p className="text-xs font-semibold text-white">Rekap Lembur</p>
+                <p className="text-[11px] text-zinc-400 mt-0.5">Verifikasi berjenjang</p>
+              </div>
+            </div>
+          </div>
+
+          {/* Kartu Putih Bawah: Akses Peran */}
+          <div className="bg-white rounded-3xl border border-slate-200/80 p-5 sm:p-6">
+            <p className="text-xs font-bold text-zinc-800 mb-3">Akses Otomatis Sesuai Peran</p>
+            <div className="space-y-2.5 text-xs">
+              <div className="flex items-center justify-between py-1.5 px-3 rounded-xl bg-[#F4F7F5]">
+                <span className="font-semibold text-zinc-700">Admin / HRD</span>
+                <span className="text-[11px] text-[#0D9488] font-medium">Kontrol &amp; Laporan</span>
+              </div>
+              <div className="flex items-center justify-between py-1.5 px-3 rounded-xl bg-[#F4F7F5]">
+                <span className="font-semibold text-zinc-700">Kepala Bagian</span>
+                <span className="text-[11px] text-[#0D9488] font-medium">Penjadwalan &amp; Lembur</span>
+              </div>
+              <div className="flex items-center justify-between py-1.5 px-3 rounded-xl bg-[#F4F7F5]">
+                <span className="font-semibold text-zinc-700">Karyawan</span>
+                <span className="text-[11px] text-[#0D9488] font-medium">Jadwal &amp; Riwayat Pribadi</span>
+              </div>
+            </div>
+          </div>
+        </aside>
       </div>
-    </div>
+    </main>
   )
 }
