@@ -3,25 +3,24 @@
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import {
-  Mail,
+  User,
   Lock,
   Eye,
   EyeOff,
   ArrowRight,
-  ShieldCheck,
-  Clock,
-  CalendarCheck,
   AlertCircle,
   Loader2,
 } from 'lucide-react'
-// Sesuaikan import client Supabase Anda jika berbeda:
 import { createClient } from '@/lib/supabase/client'
+
+// Domain cadangan jika akun dibuat memakai pola username@shiftwise.com
+const FALLBACK_DOMAIN = '@shiftwise.com'
 
 export default function LoginPage() {
   const router = useRouter()
   const supabase = createClient()
 
-  const [email, setEmail] = useState('')
+  const [identifier, setIdentifier] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -33,19 +32,47 @@ export default function LoginPage() {
     setErrorMsg(null)
 
     try {
+      const cleanInput = identifier.trim().toLowerCase()
+      let targetEmail = cleanInput
+
+      // Jika input tidak mengandung '@', perlakukan sebagai username
+      if (!cleanInput.includes('@')) {
+        // 1. Cari email lewat fungsi RPC (tetap jalan meski RLS tabel profiles ketat)
+        const { data: rpcEmail } = await supabase.rpc('get_email_by_username', {
+          p_username: cleanInput,
+        })
+
+        if (typeof rpcEmail === 'string' && rpcEmail.includes('@')) {
+          targetEmail = rpcEmail
+        } else {
+          // 2. Cari langsung di kolom username & email pada tabel profiles
+          const { data: profileData } = await supabase
+            .from('profiles')
+            .select('email')
+            .ilike('username', cleanInput)
+            .maybeSingle()
+
+          if (profileData?.email) {
+            targetEmail = profileData.email
+          } else {
+            // 3. Fallback ke format domain standar
+            targetEmail = `${cleanInput}${FALLBACK_DOMAIN}`
+          }
+        }
+      }
+
       const { data, error } = await supabase.auth.signInWithPassword({
-        email,
+        email: targetEmail,
         password,
       })
 
       if (error) {
-        setErrorMsg('Email atau kata sandi tidak sesuai. Silakan periksa kembali.')
+        setErrorMsg('Email/username atau kata sandi tidak sesuai. Silakan periksa kembali.')
         setLoading(false)
         return
       }
 
       if (data.user) {
-        // Cek role user di tabel profiles / users (sesuaikan nama tabel Anda)
         const { data: profile } = await supabase
           .from('profiles')
           .select('role')
@@ -68,183 +95,163 @@ export default function LoginPage() {
     }
   }
 
+  const inputClass =
+    'w-full h-12 rounded-xl bg-white border border-zinc-300 text-[15px] text-zinc-900 placeholder:text-zinc-400 ' +
+    'hover:border-zinc-400 focus:outline-none focus:border-teal-600 focus:ring-4 focus:ring-teal-600/15 transition'
+
   return (
-    <main className="min-h-screen bg-[#F4F7F5] flex items-center justify-center p-4 sm:p-6">
-      <div className="w-full max-w-4xl grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-        {/* KARTU UTAMA: FORM LOGIN (7 Kolom) */}
-        <section className="lg:col-span-7 bg-white rounded-3xl border border-slate-200/80 shadow-[0_8px_30px_-12px_rgba(0,0,0,0.06)] p-6 sm:p-9 flex flex-col justify-between">
-          <div>
-            {/* Brand Header */}
-            <div className="flex items-center justify-between gap-3 mb-8">
-              <div className="flex items-center gap-3">
-                <div className="h-11 w-11 rounded-2xl overflow-hidden shadow-xs shrink-0 bg-[#778B69]">
-                  <img
-                    src="/logo.png"
-                    alt="Logo SHIFTWISE"
-                    className="h-full w-full object-cover scale-[1.08]"
-                  />
-                </div>
-                <div>
-                  <span className="text-lg font-extrabold tracking-tight text-zinc-900">
-                    SHIFT<span className="text-[#0D9488]">WISE</span>
-                  </span>
-                  <p className="text-[11px] text-zinc-400 font-medium">
-                    Manajemen Shift &amp; Lembur
-                  </p>
-                </div>
-              </div>
+    <main className="min-h-screen grid lg:grid-cols-2 bg-white">
+      {/* ===== PANEL KIRI: BRAND (hanya desktop) ===== */}
+      <aside className="relative hidden lg:flex flex-col overflow-hidden bg-[#0B2926] text-white p-12 xl:p-16">
+        {/* dekorasi latar */}
+        <div className="pointer-events-none absolute -top-32 -right-32 h-[28rem] w-[28rem] rounded-full bg-teal-500/20 blur-3xl" />
+        <div className="pointer-events-none absolute -bottom-40 -left-24 h-[26rem] w-[26rem] rounded-full bg-emerald-400/10 blur-3xl" />
+        <div
+          className="pointer-events-none absolute inset-0 opacity-[0.06]"
+          style={{
+            backgroundImage:
+              'linear-gradient(white 1px, transparent 1px), linear-gradient(90deg, white 1px, transparent 1px)',
+            backgroundSize: '44px 44px',
+          }}
+        />
 
-              <span className="px-3 py-1 rounded-full bg-teal-50 border border-teal-200/80 text-[11px] font-semibold text-[#0D9488]">
-                Portal Masuk
-              </span>
-            </div>
-
-            {/* Judul Sambutan */}
-            <div className="mb-6">
-              <h1 className="text-2xl sm:text-[26px] font-extrabold tracking-tight text-zinc-900">
-                Selamat Datang Kembali
-              </h1>
-              <p className="text-sm text-zinc-500 mt-1">
-                Masuk menggunakan akun terdaftar untuk mengakses jadwal shift dan rekap lembur.
-              </p>
-            </div>
-
-            {/* Notifikasi Error */}
-            {errorMsg && (
-              <div className="mb-5 flex items-start gap-2.5 rounded-2xl bg-rose-50 border border-rose-200/80 px-4 py-3 text-xs font-medium text-rose-700">
-                <AlertCircle className="h-4 w-4 shrink-0 text-rose-600 mt-0.5" />
-                <span>{errorMsg}</span>
-              </div>
-            )}
-
-            {/* Form Autentikasi */}
-            <form onSubmit={handleLogin} className="space-y-4">
-              <div>
-                <label
-                  htmlFor="email"
-                  className="block text-xs font-semibold text-zinc-700 mb-1.5"
-                >
-                  Alamat Email
-                </label>
-                <div className="relative">
-                  <Mail className="h-4 w-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    id="email"
-                    type="email"
-                    required
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="nama@gmail.com"
-                    className="w-full pl-10 pr-4 py-3 rounded-2xl bg-[#F4F7F5]/60 border border-slate-200/90 text-sm text-zinc-900 placeholder:text-zinc-400 focus:bg-white focus:outline-none focus:border-[#0D9488] focus:ring-4 focus:ring-teal-500/10 transition-all"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="password"
-                  className="block text-xs font-semibold text-zinc-700 mb-1.5"
-                >
-                  Kata Sandi
-                </label>
-                <div className="relative">
-                  <Lock className="h-4 w-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    id="password"
-                    type={showPassword ? 'text' : 'password'}
-                    required
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Masukkan kata sandi"
-                    className="w-full pl-10 pr-11 py-3 rounded-2xl bg-[#F4F7F5]/60 border border-slate-200/90 text-sm text-zinc-900 placeholder:text-zinc-400 focus:bg-white focus:outline-none focus:border-[#0D9488] focus:ring-4 focus:ring-teal-500/10 transition-all"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword((prev) => !prev)}
-                    aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Lihat kata sandi'}
-                    className="absolute right-3.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700 transition-colors cursor-pointer"
-                  >
-                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                  </button>
-                </div>
-              </div>
-
-              <button
-                type="submit"
-                disabled={loading}
-                className="w-full mt-2 inline-flex items-center justify-center gap-2 rounded-2xl bg-[#18181B] hover:bg-zinc-800 disabled:opacity-60 text-white text-sm font-semibold py-3.5 px-5 shadow-xs transition-all cursor-pointer"
-              >
-                {loading ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin text-[#2DD4BF]" />
-                    <span>Memverifikasi Akun...</span>
-                  </>
-                ) : (
-                  <>
-                    <span>Masuk ke Dashboard</span>
-                    <ArrowRight className="h-4 w-4 text-[#2DD4BF]" />
-                  </>
-                )}
-              </button>
-            </form>
+        {/* logo */}
+        <div className="relative flex items-center gap-3">
+          <div className="h-10 w-10 rounded-xl overflow-hidden bg-white/10 ring-1 ring-white/15">
+            <img src="/logo.png" alt="Logo SHIFTWISE" className="h-full w-full object-cover" />
           </div>
+          <span className="text-lg font-extrabold tracking-tight">
+            SHIFT<span className="text-teal-300">WISE</span>
+          </span>
+        </div>
 
-          <p className="text-[11px] text-zinc-400 mt-8 pt-4 border-t border-slate-100">
-            Kendala akses akun? Hubungi Admin / HRD untuk pengaturan ulang kredensial.
+        {/* headline (rata tengah vertikal) */}
+        <div className="relative my-auto">
+          <h2 className="text-4xl xl:text-5xl font-extrabold tracking-tight leading-[1.1]">
+            Atur shift.
+            <br />
+            <span className="text-teal-300">Maksimalkan waktumu.</span>
+          </h2>
+          <p className="mt-4 max-w-md text-[15px] leading-relaxed text-white/60">
+            Pantau jadwal kerja, rotasi shift, dan verifikasi lembur secara real-time dalam satu platform.
           </p>
-        </section>
+        </div>
+      </aside>
 
-        {/* KOLOM KANAN: BENTO INFO CARDS (5 Kolom) */}
-        <aside className="lg:col-span-5 flex flex-col gap-5">
-          {/* Kartu Gelap Charcoal (Serasi dengan kartu ringkasan dashboard) */}
-          <div className="bg-[#18181B] text-white rounded-3xl p-6 sm:p-7 flex-1 flex flex-col justify-between shadow-sm">
+      {/* ===== PANEL KANAN: FORM ===== */}
+      <section className="flex items-center justify-center px-6 py-12 sm:px-10 bg-[#FAFBFA]">
+        <div className="w-full max-w-[400px]">
+          {/* logo untuk mobile */}
+          <div className="lg:hidden flex items-center gap-3 mb-10">
+            <div className="h-10 w-10 rounded-xl overflow-hidden bg-[#778B69] shrink-0">
+              <img src="/logo.png" alt="Logo SHIFTWISE" className="h-full w-full object-cover" />
+            </div>
             <div>
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 text-[#2DD4BF] text-[11px] font-semibold">
-                <ShieldCheck className="h-3.5 w-3.5" />
-                Sistem Terpadu
+              <span className="text-lg font-extrabold tracking-tight text-zinc-900">
+                SHIFT<span className="text-teal-600">WISE</span>
               </span>
-              <h2 className="text-xl font-bold tracking-tight mt-4 leading-snug">
-                Atur Shift. Maksimalkan Waktumu.
-              </h2>
-              <p className="text-xs text-zinc-400 mt-2 leading-relaxed">
-                Pantau jadwal kerja harian, riwayat rotasi shift, dan verifikasi jam lembur secara real-time dalam satu platform.
-              </p>
-            </div>
-
-            <div className="mt-6 pt-5 border-t border-white/10 grid grid-cols-2 gap-3">
-              <div className="rounded-2xl bg-white/5 p-3.5">
-                <CalendarCheck className="h-4 w-4 text-[#2DD4BF] mb-1.5" />
-                <p className="text-xs font-semibold text-white">Jadwal &amp; Rotasi</p>
-                <p className="text-[11px] text-zinc-400 mt-0.5">Sinkron lintas divisi</p>
-              </div>
-              <div className="rounded-2xl bg-white/5 p-3.5">
-                <Clock className="h-4 w-4 text-[#2DD4BF] mb-1.5" />
-                <p className="text-xs font-semibold text-white">Rekap Lembur</p>
-                <p className="text-[11px] text-zinc-400 mt-0.5">Verifikasi berjenjang</p>
-              </div>
+              <p className="text-[11px] text-zinc-500 font-medium">Manajemen Shift &amp; Lembur</p>
             </div>
           </div>
 
-          {/* Kartu Putih Bawah: Akses Peran */}
-          <div className="bg-white rounded-3xl border border-slate-200/80 p-5 sm:p-6">
-            <p className="text-xs font-bold text-zinc-800 mb-3">Akses Otomatis Sesuai Peran</p>
-            <div className="space-y-2.5 text-xs">
-              <div className="flex items-center justify-between py-1.5 px-3 rounded-xl bg-[#F4F7F5]">
-                <span className="font-semibold text-zinc-700">Admin / HRD</span>
-                <span className="text-[11px] text-[#0D9488] font-medium">Kontrol &amp; Laporan</span>
-              </div>
-              <div className="flex items-center justify-between py-1.5 px-3 rounded-xl bg-[#F4F7F5]">
-                <span className="font-semibold text-zinc-700">Kepala Bagian</span>
-                <span className="text-[11px] text-[#0D9488] font-medium">Penjadwalan &amp; Lembur</span>
-              </div>
-              <div className="flex items-center justify-between py-1.5 px-3 rounded-xl bg-[#F4F7F5]">
-                <span className="font-semibold text-zinc-700">Karyawan</span>
-                <span className="text-[11px] text-[#0D9488] font-medium">Jadwal &amp; Riwayat Pribadi</span>
+          <h1 className="text-[28px] font-extrabold tracking-tight text-zinc-900">
+            Selamat datang kembali
+          </h1>
+          <p className="mt-2 text-sm text-zinc-500 leading-relaxed">
+            Masuk dengan email atau username untuk melihat jadwal shift dan lembur Anda.
+          </p>
+
+          {/* Notifikasi Error */}
+          {errorMsg && (
+            <div
+              role="alert"
+              className="mt-6 flex items-start gap-2.5 rounded-xl bg-rose-50 border border-rose-200 px-4 py-3 text-[13px] font-medium text-rose-700"
+            >
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+              <span>{errorMsg}</span>
+            </div>
+          )}
+
+          {/* Form Autentikasi */}
+          <form onSubmit={handleLogin} className="mt-8 space-y-5">
+            <div>
+              <label
+                htmlFor="identifier"
+                className="block text-[13px] font-semibold text-zinc-800 mb-2"
+              >
+                Email atau Username
+              </label>
+              <div className="relative">
+                <User className="h-[18px] w-[18px] text-zinc-400 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  id="identifier"
+                  type="text"
+                  autoComplete="username"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  required
+                  value={identifier}
+                  onChange={(e) => setIdentifier(e.target.value)}
+                  placeholder="Username atau Email"
+                  className={`${inputClass} pl-11 pr-4`}
+                />
               </div>
             </div>
-          </div>
-        </aside>
-      </div>
+
+            <div>
+              <label
+                htmlFor="password"
+                className="block text-[13px] font-semibold text-zinc-800 mb-2"
+              >
+                Kata Sandi
+              </label>
+              <div className="relative">
+                <Lock className="h-[18px] w-[18px] text-zinc-400 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  id="password"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="current-password"
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Masukkan kata sandi"
+                  className={`${inputClass} pl-11 pr-12`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Lihat kata sandi'}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 h-9 w-9 grid place-items-center rounded-lg text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100 transition cursor-pointer"
+                >
+                  {showPassword ? (
+                    <EyeOff className="h-[18px] w-[18px]" />
+                  ) : (
+                    <Eye className="h-[18px] w-[18px]" />
+                  )}
+                </button>
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="group w-full h-12 inline-flex items-center justify-center gap-2 rounded-xl bg-teal-700 hover:bg-teal-800 active:scale-[0.99] disabled:opacity-60 disabled:cursor-not-allowed text-white text-[15px] font-semibold shadow-sm shadow-teal-900/20 transition cursor-pointer focus:outline-none focus-visible:ring-4 focus-visible:ring-teal-600/30"
+            >
+              {loading ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>Memverifikasi Akun...</span>
+                </>
+              ) : (
+                <>
+                  <span>Masuk ke Dashboard</span>
+                  <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
+                </>
+              )}
+            </button>
+          </form>
+        </div>
+      </section>
     </main>
   )
 }
