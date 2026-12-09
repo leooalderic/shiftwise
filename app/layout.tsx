@@ -13,12 +13,12 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "SHIFTWISE",
+  title: "SHIFTWISE — Sistem Manajemen Shift & Lembur",
   description: "Platform pengelolaan jadwal shift, rotasi kerja, dan pencatatan lembur karyawan.",
   icons: {
-    icon: "/logo.jpg",
-    shortcut: "/logo.jpg",
-    apple: "/logo.jpg",
+    icon: "/logo.png",
+    shortcut: "/logo.png",
+    apple: "/logo.png",
   },
 };
 
