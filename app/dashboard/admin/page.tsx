@@ -281,7 +281,7 @@ export default function AdminDashboardPage() {
 
   const notify = (type: 'success' | 'error', text: string) => {
     setFeedback({ type, text })
-    setTimeout(() => setFeedback(null), 4000)
+    setTimeout(() => setFeedback(null), 5000)
   }
 
   const fetchAllData = useCallback(async () => {
@@ -412,9 +412,14 @@ export default function AdminDashboardPage() {
 
   // ===== HANDLER AKUN KARYAWAN =====
   const openCreateUserModal = () => {
+    const maxNum = profiles.reduce((max, p) => {
+      const num = parseInt(p.employee_code?.replace(/\D/g, '') || '0', 10)
+      return num > max ? num : max
+    }, 100)
+
     setEditingUser(null)
     setUserForm({
-      employee_code: `EMP-${100 + profiles.length + 1}`,
+      employee_code: `EMP-${maxNum + 1}`,
       full_name: '',
       username: '',
       email: '',
@@ -445,14 +450,30 @@ export default function AdminDashboardPage() {
     e.preventDefault()
     setSubmitting(true)
     try {
-      const res = await fetch('/api/admin/users', {
+      const payload = {
+        ...(editingUser ? { id: editingUser.id } : {}),
+        employee_code: userForm.employee_code.trim(),
+        full_name: userForm.full_name.trim(),
+        username: userForm.username.trim().toLowerCase(),
+        email: userForm.email.trim().toLowerCase(),
+        department: userForm.department.trim(),
+        position: userForm.position.trim(),
+        role: userForm.role,
+        password: userForm.password,
+      }
+
+      const res = await fetch('/api/admin/employees', {
         method: editingUser ? 'PATCH' : 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(editingUser ? { id: editingUser.id, ...userForm } : userForm),
+        body: JSON.stringify(payload),
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {
-        notify('error', data.error || 'Gagal menyimpan data akun pengguna.')
+        const errMsg =
+          data.error ||
+          data.message ||
+          `Gagal menyimpan data akun pengguna (Kode HTTP: ${res.status}).`
+        notify('error', errMsg)
       } else {
         notify(
           'success',
@@ -473,14 +494,14 @@ export default function AdminDashboardPage() {
       return
     }
     try {
-      const res = await fetch(`/api/admin/users?id=${user.id}`, {
+      const res = await fetch(`/api/admin/employees?id=${user.id}`, {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: user.id }),
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {
-        notify('error', data.error || 'Gagal menghapus akun pengguna.')
+        notify('error', data.error || data.message || 'Gagal menghapus akun pengguna.')
       } else {
         notify('success', `Akun ${user.full_name} berhasil dihapus.`)
         await fetchAllData()
@@ -1605,7 +1626,6 @@ export default function AdminDashboardPage() {
                     onChange={(e) =>
                       setUserForm({ ...userForm, username: e.target.value.toLowerCase() })
                     }
-                    placeholder="Contoh: leon"
                     className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4F7F5] border border-slate-200 text-zinc-900 focus:bg-white focus:outline-none focus:border-teal-600"
                   />
                 </div>

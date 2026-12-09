@@ -36,11 +36,18 @@ export async function POST(request: Request) {
 
     const supabaseAdmin = createAdminClient()
 
-    // 1. Buat akun di Supabase Auth
     const { data: createdAuth, error: authError } = await supabaseAdmin.auth.admin.createUser({
       email: email.trim().toLowerCase(),
       password,
       email_confirm: true,
+      user_metadata: {
+        employee_code: employee_code.trim().toUpperCase(),
+        username: username.trim().toLowerCase(),
+        full_name: full_name.trim(),
+        department: department.trim(),
+        position: position.trim(),
+        role,
+      },
     })
 
     if (authError || !createdAuth.user) {
@@ -50,8 +57,7 @@ export async function POST(request: Request) {
       )
     }
 
-    // 2. Simpan data profil ke tabel public.profiles
-    const { error: profileError } = await supabaseAdmin.from('profiles').insert({
+    const { error: profileError } = await supabaseAdmin.from('profiles').upsert({
       id: createdAuth.user.id,
       employee_code: employee_code.trim().toUpperCase(),
       username: username.trim().toLowerCase(),
@@ -63,14 +69,64 @@ export async function POST(request: Request) {
     })
 
     if (profileError) {
-      // Rollback akun Auth jika insert profil gagal
       await supabaseAdmin.auth.admin.deleteUser(createdAuth.user.id)
       return NextResponse.json({ error: profileError.message }, { status: 400 })
     }
 
-    return NextResponse.json({ success: true, id: createdAuth.user.id })
-  } catch {
-    return NextResponse.json({ error: 'Terjadi kesalahan server.' }, { status: 500 })
+    return NextResponse.json({ success: true, id: createdAuth.user.id }, { status: 201 })
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Terjadi kesalahan server.'
+    return NextResponse.json({ error: message }, { status: 500 })
+  }
+}
+
+export async function PATCH(request: Request) {
+  const adminUser = await verifyAdmin()
+  if (!adminUser) {
+    return NextResponse.json({ error: 'Akses ditolak. Khusus Admin/HRD.' }, { status: 403 })
+  }
+
+  try {
+    const body = await request.json()
+    const { id, employee_code, username, full_name, department, position, role } = body
+
+    if (!id) {
+      return NextResponse.json({ error: 'ID karyawan tidak valid.' }, { status: 400 })
+    }
+
+    const supabaseAdmin = createAdminClient()
+
+    const { error: profileError } = await supabaseAdmin
+      .from('profiles')
+      .update({
+        employee_code: employee_code.trim().toUpperCase(),
+        username: username.trim().toLowerCase(),
+        full_name: full_name.trim(),
+        department: department.trim(),
+        position: position.trim(),
+        role,
+      })
+      .eq('id', id)
+
+    if (profileError) {
+      return NextResponse.json({ error: profileError.message }, { status: 400 })
+    }
+
+    await supabaseAdmin.auth.admin.updateUserById(id, {
+      user_metadata: {
+        employee_code: employee_code.trim().toUpperCase(),
+        username: username.trim().toLowerCase(),
+        full_name: full_name.trim(),
+        department: department.trim(),
+        position: position.trim(),
+        role,
+      },
+    })
+
+    return NextResponse.json({ success: true })
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Terjadi kesalahan server.'
+    return NextResponse.json({ error: message }, { status: 500 })
   }
 }
 
@@ -81,7 +137,13 @@ export async function DELETE(request: Request) {
   }
 
   try {
-    const { id } = await request.json()
+    const { searchParams } = new URL(request.url)
+    let id = searchParams.get('id')
+    if (!id) {
+      const body = await request.json().catch(() => ({}))
+      id = body.id
+    }
+
     if (!id) {
       return NextResponse.json({ error: 'ID karyawan tidak valid.' }, { status: 400 })
     }
@@ -90,6 +152,7 @@ export async function DELETE(request: Request) {
     }
 
     const supabaseAdmin = createAdminClient()
+    await supabaseAdmin.from('profiles').delete().eq('id', id)
     const { error } = await supabaseAdmin.auth.admin.deleteUser(id)
 
     if (error) {
@@ -97,7 +160,8 @@ export async function DELETE(request: Request) {
     }
 
     return NextResponse.json({ success: true })
-  } catch {
-    return NextResponse.json({ error: 'Terjadi kesalahan server.' }, { status: 500 })
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Terjadi kesalahan server.'
+    return NextResponse.json({ error: message }, { status: 500 })
   }
 }
