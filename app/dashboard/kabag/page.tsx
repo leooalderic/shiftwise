@@ -9,6 +9,8 @@ import {
   RefreshCw,
   Trash2,
   Building2,
+  BarChart3,
+  AlertTriangle,
 } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { LogoutButton } from '@/components/shared/logout-button'
@@ -44,6 +46,7 @@ interface RotationHistory {
   work_date: string
   previous_shift: string | null
   new_shift: string
+  reason?: string | null
   changed_at: string
   employee?: { full_name: string; employee_code: string }
   changer?: { full_name: string }
@@ -62,10 +65,82 @@ interface OvertimeRecord {
   }
 }
 
+interface ShiftGapWarning {
+  level: 'high' | 'medium'
+  gapHours: number
+  message: string
+}
+
 const SHIFT_INFO: Record<ShiftCode, { label: string; time: string; badge: string }> = {
   A: { label: 'Shift A (Pagi)', time: '07:00 - 15:00', badge: 'bg-sky-100 text-sky-700 border-sky-200' },
   B: { label: 'Shift B (Siang)', time: '15:00 - 23:00', badge: 'bg-amber-100 text-amber-700 border-amber-200' },
   C: { label: 'Shift C (Malam)', time: '23:00 - 07:00', badge: 'bg-indigo-100 text-indigo-700 border-indigo-200' },
+}
+
+function shiftDate(dateStr: string, days: number): string {
+  if (!dateStr) return ''
+  const [y, m, d] = dateStr.split('-').map(Number)
+  const dt = new Date(Date.UTC(y, m - 1, d + days))
+  return dt.toISOString().split('T')[0]
+}
+
+function evaluateTransitionGap(prevShift: ShiftCode, nextShift: ShiftCode): number | null {
+  if (prevShift === 'C' && nextShift === 'A') return 0
+  if (prevShift === 'C' && nextShift === 'B') return 8
+  if (prevShift === 'B' && nextShift === 'A') return 8
+  return null
+}
+
+function checkShiftGapWarning(
+  employeeId: string,
+  workDate: string,
+  shiftCode: ShiftCode,
+  allSchedules: ShiftSchedule[]
+): ShiftGapWarning | null {
+  if (!employeeId || !workDate) return null
+
+  const prevDate = shiftDate(workDate, -1)
+  const nextDate = shiftDate(workDate, 1)
+
+  const prevSched = allSchedules.find((s) => s.employee_id === employeeId && s.work_date === prevDate)
+  if (prevSched) {
+    const gap = evaluateTransitionGap(prevSched.shift_code, shiftCode)
+    if (gap === 0) {
+      return {
+        level: 'high',
+        gapHours: 0,
+        message: `Jeda antarsift 0 jam: Karyawan dijadwalkan Shift C (23:00–07:00) pada ${prevDate} dan langsung masuk Shift A (07:00–15:00) pada ${workDate}.`,
+      }
+    }
+    if (gap === 8) {
+      return {
+        level: 'medium',
+        gapHours: 8,
+        message: `Jeda antarsift 8 jam: Karyawan menjalani ${SHIFT_INFO[prevSched.shift_code].label} pada ${prevDate} dan dijadwalkan kembali pada ${SHIFT_INFO[shiftCode].label} tanggal ${workDate}.`,
+      }
+    }
+  }
+
+  const nextSched = allSchedules.find((s) => s.employee_id === employeeId && s.work_date === nextDate)
+  if (nextSched) {
+    const gap = evaluateTransitionGap(shiftCode, nextSched.shift_code)
+    if (gap === 0) {
+      return {
+        level: 'high',
+        gapHours: 0,
+        message: `Jeda antarsift 0 jam dengan jadwal besok: Setelah Shift C (23:00–07:00) pada ${workDate}, karyawan sudah terdaftar di Shift A (07:00–15:00) pada ${nextDate}.`,
+      }
+    }
+    if (gap === 8) {
+      return {
+        level: 'medium',
+        gapHours: 8,
+        message: `Jeda antarsift 8 jam dengan jadwal besok: Setelah ${SHIFT_INFO[shiftCode].label} pada ${workDate}, karyawan sudah terdaftar di ${SHIFT_INFO[nextSched.shift_code].label} pada ${nextDate}.`,
+      }
+    }
+  }
+
+  return null
 }
 
 export default function KabagDashboardPage() {
@@ -85,6 +160,7 @@ export default function KabagDashboardPage() {
     employee_id: '',
     work_date: '',
     shift_code: 'A' as ShiftCode,
+    reason: '',
   })
   const [submittingShift, setSubmittingShift] = useState(false)
 
@@ -119,7 +195,6 @@ export default function KabagDashboardPage() {
     }
     setCurrentUser(me)
 
-    // Ambil anggota dalam departemen yang sama dengan Kepala Bagian
     const { data: members } = await supabase
       .from('profiles')
       .select('*')
@@ -174,10 +249,28 @@ export default function KabagDashboardPage() {
     fetchDepartmentData()
   }, [fetchDepartmentData])
 
-  // Simpan / Rotasi Jadwal Shift Departemen
+  const existingScheduleForForm = schedules.find(
+    (s) => s.employee_id === shiftForm.employee_id && s.work_date === shiftForm.work_date
+  )
+  const isRotatingExisting =
+    Boolean(existingScheduleForForm) && existingScheduleForForm?.shift_code !== shiftForm.shift_code
+
+  const shiftGapWarning = checkShiftGapWarning(
+    shiftForm.employee_id,
+    shiftForm.work_date,
+    shiftForm.shift_code,
+    schedules
+  )
+
   async function handleSaveSchedule(e: React.FormEvent) {
     e.preventDefault()
     if (!shiftForm.employee_id || !shiftForm.work_date) return
+
+    if (isRotatingExisting && !shiftForm.reason.trim()) {
+      showToast('error', 'Harap isi alasan perubahan karena karyawan sudah memiliki jadwal pada tanggal tersebut.')
+      return
+    }
+
     setSubmittingShift(true)
 
     const { error } = await supabase.from('shift_schedules').upsert(
@@ -185,6 +278,7 @@ export default function KabagDashboardPage() {
         employee_id: shiftForm.employee_id,
         work_date: shiftForm.work_date,
         shift_code: shiftForm.shift_code,
+        last_change_reason: shiftForm.reason.trim() || null,
         created_by: currentUser?.id || null,
         updated_at: new Date().toISOString(),
       },
@@ -196,6 +290,7 @@ export default function KabagDashboardPage() {
       showToast('error', `Gagal menyimpan jadwal: ${error.message}`)
       return
     }
+    setShiftForm((prev) => ({ ...prev, reason: '' }))
     showToast('success', 'Jadwal shift tim berhasil disimpan & tercatat di log rotasi.')
     fetchDepartmentData()
   }
@@ -210,7 +305,6 @@ export default function KabagDashboardPage() {
     fetchDepartmentData()
   }
 
-  // Catat Lembur Anggota Tim (Status: tercatat -> menunggu verifikasi HRD)
   async function handleAddOvertime(e: React.FormEvent) {
     e.preventDefault()
     if (!otForm.employee_id || !otForm.reason.trim()) return
@@ -237,6 +331,30 @@ export default function KabagDashboardPage() {
 
   const todayShifts = todayStr ? schedules.filter((s) => s.work_date === todayStr) : []
   const totalDeptOtHours = overtimes.reduce((sum, o) => sum + Number(o.duration_hours), 0)
+
+  const deptOvertimeDistribution = teamMembers
+    .map((member) => {
+      const memberOts = overtimes.filter((o) => o.employee_id === member.id)
+      const verifiedHours = memberOts
+        .filter((o) => o.status === 'terverifikasi')
+        .reduce((sum, o) => sum + Number(o.duration_hours), 0)
+      const pendingHours = memberOts
+        .filter((o) => o.status === 'tercatat')
+        .reduce((sum, o) => sum + Number(o.duration_hours), 0)
+      return {
+        id: member.id,
+        employee_code: member.employee_code,
+        full_name: member.full_name,
+        role: member.role,
+        verifiedHours,
+        pendingHours,
+        totalHours: verifiedHours + pendingHours,
+      }
+    })
+    .filter((m) => m.role === 'karyawan' || m.totalHours > 0)
+    .sort((a, b) => b.totalHours - a.totalHours)
+
+  const maxDeptOtHours = Math.max(...deptOvertimeDistribution.map((d) => d.totalHours), 1)
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col md:flex-row">
@@ -352,6 +470,7 @@ export default function KabagDashboardPage() {
                         <th className="pb-2.5 font-medium">Karyawan</th>
                         <th className="pb-2.5 font-medium">Tanggal</th>
                         <th className="pb-2.5 font-medium">Rotasi Shift</th>
+                        <th className="pb-2.5 font-medium">Alasan Perubahan</th>
                         <th className="pb-2.5 font-medium">Diatur Oleh</th>
                       </tr>
                     </thead>
@@ -371,6 +490,15 @@ export default function KabagDashboardPage() {
                               Shift {rot.new_shift}
                             </span>
                           </td>
+                          <td className="py-2.5 text-slate-600 max-w-xs">
+                            {rot.reason ? (
+                              rot.reason
+                            ) : (
+                              <span className="text-slate-400 italic">
+                                {rot.previous_shift ? 'Tidak ada keterangan' : 'Penjadwalan awal'}
+                              </span>
+                            )}
+                          </td>
                           <td className="py-2.5 text-slate-500">{rot.changer?.full_name || 'Sistem'}</td>
                         </tr>
                       ))}
@@ -387,12 +515,42 @@ export default function KabagDashboardPage() {
           <div className="space-y-6">
             <div>
               <h2 className="text-xl font-bold text-slate-800">Jadwal &amp; Rotasi Shift Tim</h2>
-              <p className="text-xs text-slate-500">Atur pembagian Shift A, B, atau C untuk anggota departemen Anda</p>
+              <p className="text-xs text-slate-500">
+                Atur pembagian Shift A, B, atau C; mengubah jadwal yang sudah ada wajib menyertakan alasan rotasi
+              </p>
             </div>
+
+            {shiftGapWarning && (
+              <div
+                className={`p-3.5 rounded-xl border text-xs flex items-start gap-2.5 ${
+                  shiftGapWarning.level === 'high'
+                    ? 'bg-rose-50 border-rose-200 text-rose-800'
+                    : 'bg-amber-50 border-amber-200 text-amber-800'
+                }`}
+              >
+                <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                <div className="space-y-0.5">
+                  <p className="font-bold">Pengingat Administratif Jeda Antarsift</p>
+                  <p>{shiftGapWarning.message}</p>
+                  <p className="text-[11px] opacity-80">
+                    Catatan: Pengingat ini bersifat administratif; penyimpanan jadwal tetap dapat dilanjutkan sesuai kebijakan operasional.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {isRotatingExisting && (
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs flex items-center justify-between">
+                <span>
+                  Rotasi terdeteksi: <strong>Shift {existingScheduleForForm?.shift_code}</strong> akan diubah menjadi{' '}
+                  <strong>Shift {shiftForm.shift_code}</strong>. Silakan isi alasan perubahan.
+                </span>
+              </div>
+            )}
 
             <form
               onSubmit={handleSaveSchedule}
-              className="bg-white rounded-2xl border border-slate-200/80 p-5 grid grid-cols-1 md:grid-cols-4 gap-4 items-end"
+              className="bg-white rounded-2xl border border-slate-200/80 p-5 grid grid-cols-1 md:grid-cols-5 gap-4 items-end"
             >
               <div className="space-y-1">
                 <label className="text-xs font-medium text-slate-600">Anggota Tim</label>
@@ -433,6 +591,20 @@ export default function KabagDashboardPage() {
                 </select>
               </div>
 
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-slate-600">
+                  Alasan Perubahan {isRotatingExisting ? <span className="text-rose-500">*</span> : '(Opsional)'}
+                </label>
+                <input
+                  type="text"
+                  value={shiftForm.reason}
+                  onChange={(e) => setShiftForm({ ...shiftForm, reason: e.target.value })}
+                  placeholder={isRotatingExisting ? 'Wajib: mis. Ganti rekan sakit' : 'Opsional untuk jadwal baru'}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs"
+                  required={isRotatingExisting}
+                />
+              </div>
+
               <button
                 type="submit"
                 disabled={submittingShift}
@@ -460,32 +632,53 @@ export default function KabagDashboardPage() {
                       </td>
                     </tr>
                   ) : (
-                    schedules.map((item) => (
-                      <tr key={item.id}>
-                        <td className="py-3 font-medium text-slate-700">{item.work_date}</td>
-                        <td className="py-3 font-semibold text-slate-800">
-                          {item.profiles?.full_name} ({item.profiles?.employee_code})
-                        </td>
-                        <td className="py-3">
-                          <span
-                            className={`px-2.5 py-1 rounded-md border text-[11px] font-semibold ${
-                              SHIFT_INFO[item.shift_code].badge
-                            }`}
-                          >
-                            {SHIFT_INFO[item.shift_code].label} ({SHIFT_INFO[item.shift_code].time})
-                          </span>
-                        </td>
-                        <td className="py-3 text-right">
-                          <button
-                            onClick={() => handleDeleteSchedule(item.id)}
-                            className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 cursor-pointer"
-                            title="Hapus Jadwal"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </td>
-                      </tr>
-                    ))
+                    schedules.map((item) => {
+                      const prevSched = schedules.find(
+                        (s) => s.employee_id === item.employee_id && s.work_date === shiftDate(item.work_date, -1)
+                      )
+                      const gapHours = prevSched ? evaluateTransitionGap(prevSched.shift_code, item.shift_code) : null
+
+                      return (
+                        <tr key={item.id}>
+                          <td className="py-3 font-medium text-slate-700">{item.work_date}</td>
+                          <td className="py-3 font-semibold text-slate-800">
+                            {item.profiles?.full_name} ({item.profiles?.employee_code})
+                          </td>
+                          <td className="py-3">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`px-2.5 py-1 rounded-md border text-[11px] font-semibold ${
+                                  SHIFT_INFO[item.shift_code].badge
+                                }`}
+                              >
+                                {SHIFT_INFO[item.shift_code].label} ({SHIFT_INFO[item.shift_code].time})
+                              </span>
+                              {gapHours !== null && (
+                                <span
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                                    gapHours === 0
+                                      ? 'bg-rose-100 text-rose-700'
+                                      : 'bg-amber-100 text-amber-700'
+                                  }`}
+                                  title={`Jeda istirahat ${gapHours} jam dari shift hari sebelumnya`}
+                                >
+                                  <AlertTriangle className="h-3 w-3" /> Jeda {gapHours}j
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="py-3 text-right">
+                            <button
+                              onClick={() => handleDeleteSchedule(item.id)}
+                              className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 cursor-pointer"
+                              title="Hapus Jadwal"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      )
+                    })
                   )}
                 </tbody>
               </table>
@@ -567,6 +760,65 @@ export default function KabagDashboardPage() {
                 {submittingOt ? 'Menyimpan...' : 'Kirim Catatan'}
               </button>
             </form>
+
+            {/* Grafik Batang Distribusi Lembur Tim */}
+            <div className="bg-white rounded-2xl border border-slate-200/80 p-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
+                    <BarChart3 className="h-4 w-4 text-[#0D9488]" />
+                    Distribusi Jam Lembur Anggota Tim
+                  </h3>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Acuan pemerataan pembagian lembur pada departemen {currentUser?.department}
+                  </p>
+                </div>
+                <div className="flex items-center gap-4 text-[11px] text-slate-600">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-full bg-[#0D9488]" /> Terverifikasi HRD
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-full bg-amber-400" /> Menunggu HRD
+                  </span>
+                </div>
+              </div>
+
+              {deptOvertimeDistribution.length === 0 ? (
+                <p className="text-xs text-slate-400">Belum ada data anggota tim.</p>
+              ) : (
+                <div className="space-y-3 pt-1">
+                  {deptOvertimeDistribution.map((item) => {
+                    const verifiedPct = (item.verifiedHours / maxDeptOtHours) * 100
+                    const pendingPct = (item.pendingHours / maxDeptOtHours) * 100
+                    return (
+                      <div key={item.id} className="grid grid-cols-12 items-center gap-3 text-xs">
+                        <div className="col-span-5 sm:col-span-4 truncate">
+                          <p className="font-semibold text-slate-700 truncate">{item.full_name}</p>
+                          <p className="text-[10px] text-slate-400">{item.employee_code}</p>
+                        </div>
+                        <div className="col-span-5 sm:col-span-6">
+                          <div className="w-full h-3.5 bg-slate-100 rounded-full overflow-hidden flex">
+                            <div
+                              style={{ width: `${verifiedPct}%` }}
+                              className="bg-[#0D9488] h-full transition-all duration-500"
+                              title={`Terverifikasi: ${item.verifiedHours} jam`}
+                            />
+                            <div
+                              style={{ width: `${pendingPct}%` }}
+                              className="bg-amber-400 h-full transition-all duration-500"
+                              title={`Menunggu HRD: ${item.pendingHours} jam`}
+                            />
+                          </div>
+                        </div>
+                        <div className="col-span-2 text-right font-bold text-slate-700">
+                          {item.totalHours} jam
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
 
             <div className="bg-white rounded-2xl border border-slate-200/80 p-5 overflow-x-auto">
               <table className="w-full text-left text-xs">

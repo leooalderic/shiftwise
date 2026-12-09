@@ -39,6 +39,7 @@ interface RotationHistory {
   work_date: string
   previous_shift: string | null
   new_shift: string
+  reason?: string | null
   changed_at: string
   changer?: { full_name: string }
 }
@@ -354,13 +355,14 @@ export default function KaryawanDashboardPage() {
                   <tr className="border-b border-slate-100 text-slate-400">
                     <th className="pb-3 font-medium">Tanggal Kerja</th>
                     <th className="pb-3 font-medium">Perubahan Shift</th>
+                    <th className="pb-3 font-medium">Alasan Perubahan</th>
                     <th className="pb-3 font-medium">Diatur Oleh</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {rotations.length === 0 ? (
                     <tr>
-                      <td colSpan={3} className="py-6 text-center text-slate-400">
+                      <td colSpan={4} className="py-6 text-center text-slate-400">
                         Belum ada riwayat rotasi jadwal untuk akun Anda.
                       </td>
                     </tr>
@@ -376,6 +378,15 @@ export default function KaryawanDashboardPage() {
                           <span className="px-2 py-0.5 rounded bg-teal-100 text-teal-700 font-semibold">
                             Shift {rot.new_shift}
                           </span>
+                        </td>
+                        <td className="py-3 text-slate-600 max-w-xs">
+                          {rot.reason ? (
+                            rot.reason
+                          ) : (
+                            <span className="text-slate-400 italic">
+                              {rot.previous_shift ? 'Tidak ada keterangan' : 'Penjadwalan awal'}
+                            </span>
+                          )}
                         </td>
                         <td className="py-3 text-slate-600">{rot.changer?.full_name || 'Admin / Kabag'}</td>
                       </tr>
